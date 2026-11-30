@@ -33,6 +33,11 @@ mode = "0644"
 
 [[files]]
 src = "files/tetronos-install-login-skip.conf"
+dst = "usr/lib/systemd/system/vtium@.service.d/tetronos-install-skip.conf"
+mode = "0644"
+
+[[files]]
+src = "files/tetronos-install-login-skip.conf"
 dst = "usr/lib/systemd/system/kmsconvt@.service.d/tetronos-install-skip.conf"
 mode = "0644"
 

@@ -30,8 +30,8 @@ class InstallNoLiveLeftovers(Requirement):
     """After the copy the installer removes the live packages from the
     target (live-boot, live-boot-initramfs-tools, live-config,
     live-config-systemd, tetronos-live-config) with apt-get purge in a
-    chroot, then deletes any remaining live drop-in
-    (kmsconvt@tty1 tetronos-autologin.conf, /etc/live) and rebuilds the
+    chroot, then deletes any remaining live drop-in (tetronos-autologin.conf
+    of vtium@tty1 and kmsconvt@tty1, /etc/live) and rebuilds the
     initramfs for every kernel, so the installed system does not boot as a
     live system and does not create the live user.
     The installer also runs the work systemd would do on the first boot of
@@ -69,10 +69,12 @@ class InstallSshPolicy(Requirement):
 
 
 class InstallAutologinOption(Requirement):
-    """--autologin makes kmscon on tty1 log in --user without a password
-    (a drop-in /etc/systemd/system/kmsconvt@tty1.service.d/autologin.conf
-    like the live one, with the installed user). Default off. The option
-    is the only place autologin is configured."""
+    """--autologin makes the console on tty1 log in --user without a password:
+    drop-ins /etc/systemd/system/vtium@tty1.service.d/autologin.conf (vtium,
+    the console of tetronos-console 0.15.0-3 and later) and
+    kmsconvt@tty1.service.d/autologin.conf (kmscon, its fallback), like the
+    live ones, with the installed user. Default off. The option is the only
+    place autologin is configured."""
 
 
 class InstallBootloader(Requirement):
@@ -126,7 +128,7 @@ class InstallEncryptionLater(Requirement):
 class InstallTui(Requirement):
     """tetronos-install-tui is the front end of M7: a ratatui full screen
     program (keyboard only, 16 colors, so it works on a serial console and
-    under kmscon) that collects the answers and runs the engine
+    under vtium or kmscon) that collects the answers and runs the engine
     (/usr/sbin/tetronos-install) as a child process. It contains no install
     logic. Screens: Disk, You (username, password twice, hostname),
     Options (autologin, optional invite file), Confirm (the user types the

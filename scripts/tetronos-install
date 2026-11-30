@@ -215,8 +215,16 @@ step_live_leftovers() {
 	# shellcheck disable=SC2086
 	[ -z "$pk" ] || chr env DEBIAN_FRONTEND=noninteractive apt-get -y -q purge $pk || die "purge of live packages failed"
 	rm -rf "$MNT/etc/live" "$MNT/etc/ssh/sshd_config.d/40-tetronos-live-password.conf"
-	rm -rf "$MNT/usr/lib/systemd/system/kmsconvt@tty1.service.d/tetronos-autologin.conf"
+	rm -rf "$MNT/usr/lib/systemd/system/vtium@tty1.service.d/tetronos-autologin.conf" \
+		"$MNT/usr/lib/systemd/system/kmsconvt@tty1.service.d/tetronos-autologin.conf"
+	# Autologin on vtium, and on kmscon for when it takes over as the fallback.
 	[ -z "$AUTOLOGIN" ] || {
+		d="$MNT/etc/systemd/system/vtium@tty1.service.d"; mkdir -p "$d"
+		cat > "$d/autologin.conf" <<EOF
+[Service]
+ExecStart=
+ExecStart=/usr/bin/vtium --vt=%I --no-switchvt --login -- /sbin/agetty --autologin $USER_ --noclear - xterm-vtium
+EOF
 		d="$MNT/etc/systemd/system/kmsconvt@tty1.service.d"; mkdir -p "$d"
 		cat > "$d/autologin.conf" <<EOF
 [Service]

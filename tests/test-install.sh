@@ -20,7 +20,7 @@ grep -q "noatime" "$W/m/etc/fstab" && grep -q "^force-unsafe-io" "$W/m/etc/dpkg/
 ! grep -q '^tetronos:' "$W/m/etc/passwd" && ok "no live user" || bad "live user"
 [ -z "$(chroot "$W/m" dpkg -l 'live-*' tetronos-live-config 2>/dev/null | grep '^ii')" ] && ok "no live packages" || bad "live packages"
 [ ! -e "$W/m/etc/tetron/secret_key" ] && ok "no tetron identity" || bad "identity"
-[ ! -e "$W/m/etc/systemd/system/kmsconvt@tty1.service.d/autologin.conf" ] && ok "autologin off" || bad "autologin"
+[ ! -e "$W/m/etc/systemd/system/vtium@tty1.service.d/autologin.conf" ] && [ ! -e "$W/m/etc/systemd/system/kmsconvt@tty1.service.d/autologin.conf" ] && ok "autologin off" || bad "autologin"
 [ -z "$(chroot "$W/m" find /etc/systemd/system -xtype l)" ] && ok "no dangling unit links" || bad "dangling links"
 umount "$W/m/boot"; umount "$W/m"; losetup -d "$L"
 L2=$(losetup -f --show -P "$W/i2.img"); mount "${L2}p4" "$W/m"
