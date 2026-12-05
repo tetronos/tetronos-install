@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boot an installed disk (UEFI, snapshot, a USB mouse attached), log in as the installed user on
-tty1 by typing keys through QMP, then check over the serial console that the console (vtium, or
+the tetron console (tty3, shown at boot) by typing keys through QMP, then check over the serial console that the console (vtium, or
 kmscon with tetronos-console before 0.15.0-3) and tetron-wm run for that login. Usage: tests/vm-session.py DISK USER PASSWORD. Screenshots: DO-NOT-COMMIT/work/vm/session-*.png"""
 import os, re, socket, subprocess, sys, time, json
 disk, user, pw = sys.argv[1:4]
@@ -46,9 +46,11 @@ try:
     def run(c, i):
         s.sendall((c + "; echo E\"\"ND" + str(i) + "\n").encode()); return expect("END" + str(i) + r"\r?\n", 30)
     out = run("ps -eo comm,user | awk '{print $1}' | sort -u | tr '\\n' ' '", 0)
-    check("console runs (vtium or kmscon)", "vtium" in out or "kmscon" in out); check("tetron-wm runs after the tty1 login", "tetron-wm" in out)
-    out = run("systemctl is-enabled vtium@tty1.service kmsconvt@tty1.service | tr '\\n' ' '", 1)
-    check("a console unit enabled on tty1", re.search(r"(^|\s)enabled", out.split("\n", 1)[1]) is not None)
+    check("console runs (vtium or kmscon)", "vtium" in out or "kmscon" in out); check("tetron-wm runs after the tty3 login", "tetron-wm" in out)
+    out = run("systemctl is-enabled vtium@tty3.service kmsconvt@tty3.service | tr '\\n' ' '", 1)
+    check("a console unit enabled on tty3", re.search(r"(^|\s)enabled", out.split("\n", 1)[1]) is not None)
+    out = run("cat /sys/class/tty/tty0/active; systemctl is-active getty@tty1.service", 2)
+    check("tty3 shown at boot, getty on tty1", "tty3" in out and "\nactive" in out.replace("\r", ""))
 finally:
     q.kill(); q.wait()
 sys.exit(1 if fails else 0)

@@ -1,7 +1,7 @@
 # Package description for mkdeb (https://github.com/tetronos/tetron-packaging).
 # Built in release CI by the build-deb action: the static musl TUI, the engine
-# script, the installer unit on tty1 and the drop-ins that keep the login off
-# tty1 while it runs.
+# script, the installer unit on tty1 and the drop-ins that keep the logins (tty1, tty3) off
+# the screen while it runs.
 name = "tetronos-install"
 description = "TetronOS installer: copies the live system to a disk"
 long_description = """

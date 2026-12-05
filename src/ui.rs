@@ -54,7 +54,7 @@ pub fn draw(f: &mut Frame, a: &App) {
         }
         Screen::Options => {
             lines.push(Line::from(vec![
-                Span::raw("Autologin on tty1   "),
+                Span::raw("Autologin on tty3   "),
                 Span::styled(if a.autologin { " [x] " } else { " [ ] " }, sel(a.opt_sel == 0)),
                 Span::raw("  (space toggles)"),
             ]));

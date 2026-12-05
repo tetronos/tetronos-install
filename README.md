@@ -3,7 +3,7 @@
 The installer of [TetronOS](https://github.com/tetronos/tetron-os): copies the running live system to a disk. GPT with bios_boot, ESP, /boot and root (ext4), the user, GRUB for BIOS and UEFI (the TetronOS logo menu, white on black when the logo can not draw), the ssh policy of the live ISO. USB and removable targets get a flash profile (noatime, fewer syncs). No network needed.
 
 - `scripts/tetronos-install`: the engine (POSIX sh). `tetronos-install --help`.
-- `tetronos-install-tui`: the full screen front end (Rust, ratatui), static musl. The boot menu entry "Install TetronOS" starts it on tty1 (`packaging/files/tetronos-install-tui.service`).
+- `tetronos-install-tui`: the full screen front end (Rust, ratatui), static musl. The boot menu entry "Install TetronOS" starts it on tty1 (`packaging/files/tetronos-install-tui.service`); when it ends, the screen shows the tetron console on tty3.
 
 ## Install
 

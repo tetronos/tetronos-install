@@ -73,7 +73,7 @@ subprocess.check_call(["mount", L + "p4", "/run/tetronos-tui-test"])
 try:
     check("user tester in image", "tester:" in open("/run/tetronos-tui-test/etc/passwd").read())
     for unit in ("vtium", "kmsconvt"):
-        check(f"autologin set ({unit})", os.path.exists(f"/run/tetronos-tui-test/etc/systemd/system/{unit}@tty1.service.d/autologin.conf"))
+        check(f"autologin set ({unit})", os.path.exists(f"/run/tetronos-tui-test/etc/systemd/system/{unit}@tty3.service.d/autologin.conf"))
 finally:
     subprocess.call(["umount", "/run/tetronos-tui-test"]); subprocess.call(["losetup", "-d", L])
 sys.exit(1 if fails else 0)

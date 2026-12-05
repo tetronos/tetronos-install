@@ -215,17 +215,22 @@ step_live_leftovers() {
 	# shellcheck disable=SC2086
 	[ -z "$pk" ] || chr env DEBIAN_FRONTEND=noninteractive apt-get -y -q purge $pk || die "purge of live packages failed"
 	rm -rf "$MNT/etc/live" "$MNT/etc/ssh/sshd_config.d/40-tetronos-live-password.conf"
-	rm -rf "$MNT/usr/lib/systemd/system/vtium@tty1.service.d/tetronos-autologin.conf" \
-		"$MNT/usr/lib/systemd/system/kmsconvt@tty1.service.d/tetronos-autologin.conf"
-	# Autologin on vtium, and on kmscon for when it takes over as the fallback.
+	# The live autologin drop-ins: tty3, and tty1 of an older live medium.
+	for t in tty1 tty3; do
+		rm -rf "$MNT/usr/lib/systemd/system/vtium@$t.service.d/tetronos-autologin.conf" \
+			"$MNT/usr/lib/systemd/system/kmsconvt@$t.service.d/tetronos-autologin.conf"
+	done
+	# Autologin on the tetron console (vtium on tty3), and on kmscon for when it takes over as the
+	# fallback. Same file names and text as tetron-wm console autologin writes, so that command can
+	# show, change and remove it later.
 	[ -z "$AUTOLOGIN" ] || {
-		d="$MNT/etc/systemd/system/vtium@tty1.service.d"; mkdir -p "$d"
+		d="$MNT/etc/systemd/system/vtium@tty3.service.d"; mkdir -p "$d"
 		cat > "$d/autologin.conf" <<EOF
 [Service]
 ExecStart=
 ExecStart=/usr/bin/vtium --vt=%I --no-switchvt --login -- /sbin/agetty --autologin $USER_ --noclear - xterm-vtium
 EOF
-		d="$MNT/etc/systemd/system/kmsconvt@tty1.service.d"; mkdir -p "$d"
+		d="$MNT/etc/systemd/system/kmsconvt@tty3.service.d"; mkdir -p "$d"
 		cat > "$d/autologin.conf" <<EOF
 [Service]
 ExecStart=
