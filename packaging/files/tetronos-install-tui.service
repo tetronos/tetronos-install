@@ -17,9 +17,10 @@ Environment=TERM=linux
 ExecStartPre=/bin/touch /run/tetronos-install-active
 ExecStart=/usr/sbin/tetronos-install-tui
 # q on the Done screen leaves the rescue getty on tty1 and shows the tetron console on tty3: vtium
-# where tetronos-console enables it, else kmscon
+# where tetronos-console enables it, else kmscon. logind switches the VT (chvt comes with kbd, which
+# TetronOS does not install).
 ExecStopPost=-/bin/rm -f /run/tetronos-install-active
-ExecStopPost=-/bin/sh -c 'systemctl --no-block start getty@tty1.service; if systemctl -q is-enabled vtium@tty3.service; then systemctl --no-block start vtium@tty3.service; else systemctl --no-block start kmsconvt@tty3.service; fi; chvt 3'
+ExecStopPost=-/bin/sh -c 'systemctl --no-block start getty@tty1.service; if systemctl -q is-enabled vtium@tty3.service; then systemctl --no-block start vtium@tty3.service; else systemctl --no-block start kmsconvt@tty3.service; fi; busctl call org.freedesktop.login1 /org/freedesktop/login1/seat/seat0 org.freedesktop.login1.Seat SwitchTo u 3'
 StandardInput=tty-force
 StandardOutput=tty
 StandardError=tty
