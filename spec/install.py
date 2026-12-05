@@ -31,7 +31,8 @@ class InstallNoLiveLeftovers(Requirement):
     target (live-boot, live-boot-initramfs-tools, live-config,
     live-config-systemd, tetronos-live-config) with apt-get purge in a
     chroot, then deletes any remaining live drop-in (tetronos-autologin.conf
-    of vtium@tty1 and kmsconvt@tty1, /etc/live) and rebuilds the
+    of vtium@tty3 and kmsconvt@tty3, and of tty1 from an older live
+    medium, /etc/live) and rebuilds the
     initramfs for every kernel, so the installed system does not boot as a
     live system and does not create the live user.
     The installer also runs the work systemd would do on the first boot of
@@ -69,12 +70,14 @@ class InstallSshPolicy(Requirement):
 
 
 class InstallAutologinOption(Requirement):
-    """--autologin makes the console on tty1 log in --user without a password:
-    drop-ins /etc/systemd/system/vtium@tty1.service.d/autologin.conf (vtium,
-    the console of tetronos-console 0.15.0-3 and later) and
-    kmsconvt@tty1.service.d/autologin.conf (kmscon, its fallback), like the
-    live ones, with the installed user. Default off. The option is the only
-    place autologin is configured."""
+    """--autologin makes the tetron console on tty3 (tetronos-console 0.15.0-6
+    and later; TetronOS TetronosConsoleLayout) log in --user without a password:
+    drop-ins /etc/systemd/system/vtium@tty3.service.d/autologin.conf (vtium)
+    and kmsconvt@tty3.service.d/autologin.conf (kmscon, its fallback), like the
+    live ones, with the installed user. Default off: an installed system shows
+    a login prompt. The drop-ins have the name and text `tetron-wm console
+    autologin` (tetron-wm WMCON-001) writes for the TetronOS units, so that
+    command can show, change and remove them after the install."""
 
 
 class InstallBootloader(Requirement):
