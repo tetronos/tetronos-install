@@ -46,7 +46,12 @@ class InstallIdentityFresh(Requirement):
     emptied (systemd creates it on first boot), /etc/ssh/ssh_host_* are
     regenerated with ssh-keygen -A when openssh-server is installed, and
     no /etc/tetron/secret_key exists (the tetron daemon creates it on
-    first start). Hostname is --hostname (default tetron). The installer
+    first start). Hostname is --hostname; without it the engine picks
+    tetronos- and four random lowercase hex digits (/dev/urandom), and the
+    TUI's Hostname field starts with a name of the same form, which the user
+    can change. Every machine gets its own default name because the tetron
+    daemon names a mesh peer after the OS hostname, so two installs left at
+    one fixed default would look alike in the peer list. The installer
     writes /etc/hosts for it."""
 
 
