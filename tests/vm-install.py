@@ -44,7 +44,7 @@ try:
             except socket.timeout: pass
         raise SystemExit(f"timeout waiting for {rx!r}; tail: {buf[-400:]!r}")
     def send(t): s.sendall(t.encode())
-    expect(r"tetron login:", 240); send("tetronos\n"); expect(r"Password:", 20); send("live\n"); expect(r"\$ ", 60)
+    expect(r"tetronos login:", 240); send("tetronos\n"); expect(r"Password:", 20); send("live\n"); expect(r"\$ ", 60)
     n = [0]
     def run(cmd, timeout=60):
         n[0] += 1; tag = f"M{n[0]}X"

@@ -21,7 +21,7 @@ def expect(pat, t):
     raise SystemExit(f"timeout waiting for {pat}\n{buf[-400:].decode(errors='replace')}")
 def send(x): s.send(x.encode())
 try:
-    expect(r"tetron login:", 600); send("tester\n"); expect("Password:", 30); send("pass1234\n"); expect(r"\$ ", 60)
+    expect(r"tetronos-[0-9a-f]{4} login:", 600); send("tester\n"); expect("Password:", 30); send("pass1234\n"); expect(r"\$ ", 60)
     send("echo pass1234 | sudo -S -v 2>/dev/null; echo READY\n"); expect("READY\\r?\\n.*\\$ ", 20)
     def run(c, t):
         send(f"{c}; echo DONE$?\n"); return expect(r"DONE\d+", t)

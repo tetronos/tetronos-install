@@ -24,7 +24,7 @@ def expect(rx, t):
         except socket.timeout: pass
     print("TIMEOUT", rx, buf[-300:]); q.kill(); sys.exit(1)
 try:
-    expect(r"tetron login:", 300); print("login prompt after %.0f s" % (time.time() - t0))
+    expect(r"tetronos-[0-9a-f]{4} login:", 300); print("login prompt after %.0f s" % (time.time() - t0))
     s.sendall((user + "\n").encode()); expect("Password:", 30); s.sendall((pw + "\n").encode()); expect(r"\$ ", 60)
     def run(c, t=120):
         s.sendall((c + "; echo E\"\"ND\n").encode()); return expect(r"END\r?\n", t).replace("\r", "")

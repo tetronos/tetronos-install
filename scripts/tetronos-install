@@ -2,13 +2,13 @@
 # tetronos-install: copy the live system to a disk or an image file.
 # Usage: tetronos-install --user NAME [options] DISK
 #        tetronos-install --user NAME [options] --target-image FILE --size 10G
-# Options: --hostname H (tetron)  --password-file F  --autologin
+# Options: --hostname H (tetronos-XXXX, random hex)  --password-file F  --autologin
 #          --invite-file F  --source DIR  --yes  --no-boot (skip grub, tests)
 #          --fetch-deps (prototype: apt install grub and fsck tools in the target, needs network)
 # Spec: spec/install.py. Prototype: POSIX sh, root only, no network.
 set -eu
 
-HOSTNAME_=tetron; USER_=''; PWFILE=''; AUTOLOGIN=''; INVITE=''; SRC=''; YES=''; NOBOOT=''; FETCH=''; IMG=''; SIZE=''; DISK=''
+HOSTNAME_=''; USER_=''; PWFILE=''; AUTOLOGIN=''; INVITE=''; SRC=''; YES=''; NOBOOT=''; FETCH=''; IMG=''; SIZE=''; DISK=''
 MNT=/run/tetronos-install-mnt
 LOOP=
 
@@ -39,6 +39,8 @@ done
 [ "$(id -u)" = 0 ] || die "must run as root"
 [ -n "$USER_" ] || die "--user is required"
 case "$USER_" in *[!a-z0-9_-]*|[!a-z_]*) die "bad user name: $USER_" ;; esac
+# Default: a name of its own per machine; the tetron mesh names peers after the hostname.
+[ -n "$HOSTNAME_" ] || HOSTNAME_=tetronos-$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')
 case "$HOSTNAME_" in *[!A-Za-z0-9.-]*|"") die "bad hostname" ;; esac
 [ -n "$IMG" ] || [ -n "$DISK" ] || usage
 [ -z "$IMG" ] || [ -n "$SIZE" ] || die "--target-image needs --size"

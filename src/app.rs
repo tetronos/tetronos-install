@@ -59,7 +59,7 @@ impl App {
             disks,
             disk_sel: 0,
             image,
-            fields: [String::new(), String::new(), String::new(), "tetron".into()],
+            fields: [String::new(), String::new(), String::new(), default_hostname()],
             field_sel: 0,
             autologin: false,
             invite: String::new(),
@@ -253,6 +253,20 @@ pub fn valid_username(u: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err("username: lowercase letters, digits, _ and -, starting with a letter".into()) }
 }
 
+/// tetronos- and four random hex digits: each machine gets its own default
+/// name, because the tetron mesh names a peer after the OS hostname.
+pub fn default_hostname() -> String {
+    use std::io::Read;
+    let mut b = [0u8; 2];
+    let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).is_ok();
+    if !ok {
+        // No /dev/urandom: the clock's nanoseconds are random enough for a name.
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        b = [(n >> 8) as u8, n as u8];
+    }
+    format!("tetronos-{:02x}{:02x}", b[0], b[1])
+}
+
 pub fn valid_hostname(h: &str) -> Result<(), String> {
     let ok = !h.is_empty() && h.len() <= 63 && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
     if ok { Ok(()) } else { Err("hostname: letters, digits, - and .".into()) }
@@ -327,6 +341,9 @@ mod tests {
         assert!(valid_username("1erik").is_err());
         assert!(valid_username("").is_err());
         assert!(valid_hostname("thinkpad-p1").is_ok());
+        let h = default_hostname();
+        assert!(valid_hostname(&h).is_ok(), "{h}");
+        assert!(h.len() == 13 && h.starts_with("tetronos-") && h[9..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{h}");
         assert!(valid_hostname("bad host").is_err());
     }
 
