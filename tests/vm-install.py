@@ -11,6 +11,8 @@ w = os.path.join(here, "..", "DO-NOT-COMMIT", "work", "vm"); os.makedirs(w, exis
 # TARGET_DEV=/dev/sdX: a real device (USB stick) instead of a 12G image; the caller grants access
 # (setfacl) and the device is ERASED. Never overwrite an existing image file.
 dev = os.environ.get("TARGET_DEV")
+# The live user's password: tetronos on every flavor since tetron-os 2af26a2 (2026-12-06; it was live).
+LIVE_PASSWORD = os.environ.get("LIVE_PASSWORD", "tetronos")
 disk, sock = dev or f"{w}/target-{fw}.raw", f"{w}/ser-{fw}.sock"
 for f in ((sock,) if dev else (disk, sock)):
     if os.path.exists(f): os.rename(f, f"{f}.{int(time.time())}")
@@ -44,7 +46,7 @@ try:
             except socket.timeout: pass
         raise SystemExit(f"timeout waiting for {rx!r}; tail: {buf[-400:]!r}")
     def send(t): s.sendall(t.encode())
-    expect(r"tetronos login:", 240); send("tetronos\n"); expect(r"Password:", 20); send("live\n"); expect(r"\$ ", 60)
+    expect(r"tetronos login:", 240); send("tetronos\n"); expect(r"Password:", 20); send(LIVE_PASSWORD + "\n"); expect(r"\$ ", 60)
     n = [0]
     def run(cmd, timeout=60):
         n[0] += 1; tag = f"M{n[0]}X"
