@@ -8,7 +8,7 @@ w=$(mktemp -d "$(dirname "$out")/make-test-iso.XXXXXX"); trap 'rm -rf "$w"' EXIT
 xorriso -osirrox on -indev "$in" -extract /live/filesystem.squashfs "$w/in.sq" 2>/dev/null
 unsquashfs -q -n -d "$w/root" "$w/in.sq"
 install -m 0755 "$here/scripts/tetronos-install" "$here/scripts/tetronos-install-unattended" "$w/root/usr/sbin/"
-install -m 0644 "$here/packaging/files/tetronos-install-unattended.service" "$w/root/usr/lib/systemd/system/"
+install -m 0644 "$here/packaging/files/tetronos-install-unattended.service" "$here/packaging/files/tetronos-install-tui.service" "$w/root/usr/lib/systemd/system/"
 # what `systemctl enable` does; the image build does it for the other units of the installer
 mkdir -p "$w/root/etc/systemd/system/graphical.target.wants"
 ln -sf /usr/lib/systemd/system/tetronos-install-unattended.service "$w/root/etc/systemd/system/graphical.target.wants/"
