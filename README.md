@@ -8,6 +8,8 @@ The installer of [TetronOS](https://github.com/tetronos/tetron-os): copies the r
 - `scripts/tetronos-install-unattended`: installs with nobody in front of the machine, from a small ISO made by [tetron-netboot](https://github.com/tetronos/tetron-netboot). Runs only with `tetronos.unattended` on the kernel line.
 - `scripts/tetronos-install-remote`: the command on your own computer that does all of it, for example over Intel AMT with [tetron-amttui](https://github.com/tetronos/tetron-amttui). `--help` explains the steps.
 
+**How to use it:** [HOWTO: install TetronOS on a computer](docs/HOWTO_TetronOS_install_to_disk_with_the_installer_screen_or_remotely.md)
+
 ## Unattended install
 
 ```sh
