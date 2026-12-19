@@ -32,6 +32,9 @@ fn main() -> anyhow::Result<()> {
     if unsafe { libc_geteuid() } != 0 {
         anyhow::bail!("must run as root");
     }
+    // Keep this program in memory: 1 is everything it has, 2 what comes later.
+    // Its file is on the install medium, which may be taken out before the end.
+    unsafe { libc_mlockall(1 | 2) };
     let mut app = App::new(image);
     enable_raw_mode()?;
     execute!(std::io::stdout(), EnterAlternateScreen)?;
@@ -40,19 +43,43 @@ fn main() -> anyhow::Result<()> {
     disable_raw_mode()?;
     execute!(std::io::stdout(), LeaveAlternateScreen)?;
     if res.is_ok() && app.reboot {
-        let _ = std::process::Command::new("systemctl").arg("reboot").status();
+        restart();
     }
     res
+}
+
+/// Restart, also when the install medium was taken out already. The programs of
+/// the live system are on it, so `systemctl` may not start any more, or the
+/// shutdown gets stuck. The kernel can restart without any file.
+fn restart() {
+    println!("Restarting ...");
+    let asked = std::process::Command::new("systemctl").arg("reboot").status().is_ok_and(|s| s.success());
+    // A normal shutdown ends this program long before that.
+    std::thread::sleep(Duration::from_secs(if asked { 40 } else { 1 }));
+    // Write everything, then restart: https://docs.kernel.org/admin-guide/sysrq.html
+    for key in ["s", "u", "b"] {
+        let _ = std::fs::write("/proc/sysrq-trigger", key);
+        std::thread::sleep(Duration::from_secs(2));
+    }
 }
 
 unsafe extern "C" {
     #[link_name = "geteuid"]
     fn libc_geteuid() -> u32;
+    #[link_name = "mlockall"]
+    fn libc_mlockall(flags: i32) -> i32;
 }
 
 fn run(term: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App) -> anyhow::Result<()> {
+    let mut drawn = None;
     while !app.quit {
         app.poll();
+        // Only changes are drawn. A new screen starts from nothing, so that text
+        // of other programs on this console does not stay in it.
+        if drawn != Some(app.screen) {
+            term.clear()?;
+            drawn = Some(app.screen);
+        }
         term.draw(|f| ui::draw(f, app))?;
         if !event::poll(Duration::from_millis(100))? {
             continue;
@@ -63,6 +90,10 @@ fn run(term: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App) ->
         }
         if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) && app.screen != Screen::Install {
             break;
+        }
+        if k.code == KeyCode::Char('l') && k.modifiers.contains(KeyModifiers::CONTROL) {
+            term.clear()?;
+            continue;
         }
         key(app, k.code);
     }
@@ -121,7 +152,8 @@ fn key(app: &mut App, code: KeyCode) {
                 app.reboot = true;
                 app.quit = true;
             }
-            KeyCode::Char('q') | KeyCode::Esc | KeyCode::Enter => app.quit = true,
+            KeyCode::Char('t') if app.status != Some(0) => app.try_again(),
+            KeyCode::Char('q') => app.quit = true,
             _ => {}
         },
     }

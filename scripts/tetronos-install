@@ -296,6 +296,12 @@ step_identity_and_services() {
 	if [ -e "$MNT/usr/lib/systemd/system/tetronos-firstboot.service" ]; then
 		chr systemctl enable tetronos-firstboot.service >/dev/null 2>&1 || true
 	fi
+	# Networks that were set up in the live system, mostly Wi-Fi with its password. Not for another root (--source).
+	if [ "$SRC" = /run/live/rootfs/filesystem.squashfs ] && ls /etc/NetworkManager/system-connections/*.nmconnection >/dev/null 2>&1; then
+		say "take the network connections of the live system along"
+		install -d -m 0700 "$MNT/etc/NetworkManager/system-connections"
+		install -m 0600 -o root -g root /etc/NetworkManager/system-connections/*.nmconnection "$MNT/etc/NetworkManager/system-connections/"
+	fi
 	if [ -n "$INVITE" ]; then
 		mkdir -p "$MNT/etc/tetron"
 		install -m 0600 -o root -g root "$INVITE" "$MNT/etc/tetron/pending-invite"

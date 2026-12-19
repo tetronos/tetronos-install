@@ -173,7 +173,17 @@ impl App {
         a
     }
 
+    /// After a failure: back to the choice of the disk, with all answers kept.
+    pub fn try_again(&mut self) {
+        (self.status, self.rx) = (None, None);
+        self.steps.clear();
+        self.log.clear();
+        self.confirm.clear();
+        self.screen = if self.image.is_none() { Screen::Disk } else { Screen::User };
+    }
+
     fn start(&mut self) -> Result<(), String> {
+        let _ = std::fs::remove_file(LOG);
         let pwfile = "/run/tetronos-install-tui.pw".to_string();
         let _ = std::fs::remove_file(&pwfile);
         let mut f = std::fs::OpenOptions::new()
@@ -228,6 +238,10 @@ impl App {
         while let Ok(m) = rx.try_recv() {
             match m {
                 Msg::Line(l) => {
+                    let l = clean(&l);
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(LOG) {
+                        let _ = writeln!(f, "{l}");
+                    }
                     if let Some(s) = l.strip_prefix("== ") {
                         self.steps.push(s.to_string());
                     }
@@ -243,6 +257,17 @@ impl App {
             }
         }
     }
+}
+
+/// All messages of the engine, for when something goes wrong.
+pub const LOG: &str = "/run/tetronos-install.log";
+
+/// A line as a terminal would show it in the end: a progress display goes back
+/// to the start of the line again and again. No control characters, they would
+/// move the cursor.
+fn clean(l: &str) -> String {
+    let last = l.rsplit('\r').find(|p| !p.trim().is_empty()).unwrap_or_default();
+    last.replace('\t', "    ").chars().filter(|c| !c.is_control()).collect()
 }
 
 pub fn valid_username(u: &str) -> Result<(), String> {
@@ -332,6 +357,23 @@ mod tests {
         assert_eq!(d.len(), 2);
         assert_eq!(d[0].path, "/dev/nvme0n1");
         assert_eq!(d[1].path, "/dev/sdc");
+    }
+
+    #[test]
+    fn lines_are_shown_as_a_terminal_would() {
+        assert_eq!(clean("(Reading database ... \r(Reading database ... 5%\r(Reading database ... 100%\r"), "(Reading database ... 100%");
+        assert_eq!(clean("a\tb\x1b[31mred"), "a    b[31mred");
+        assert_eq!((clean(""), clean("\r")), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn after_a_failure_the_answers_stay() {
+        let mut a = App::new(Some(("x".into(), "10G".into())));
+        a.fields[0] = "alex".into();
+        (a.screen, a.status, a.confirm) = (Screen::Done, Some(1), "yes".into());
+        a.log.push("error".into());
+        a.try_again();
+        assert!(a.screen == Screen::User && a.status.is_none() && a.confirm.is_empty() && a.log.is_empty() && a.fields[0] == "alex");
     }
 
     #[test]

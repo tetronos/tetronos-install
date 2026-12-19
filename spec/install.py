@@ -103,6 +103,12 @@ class InstallBootloader(Requirement):
     stays), and keeps the plain text menu when the medium has no theme."""
 
 
+class InstallKeepsNetworks(Requirement):
+    """The NetworkManager connections of the running live system (Wi-Fi with its
+    password) are copied to the installed system, 0600 root. Not with
+    --source, because they belong to another system then."""
+
+
 class InstallScreenOption(Requirement):
     """--screen auto|NAME (machine.screen in install.toml) keeps a graphics
     output on without a monitor, so that a remote screen (KVM of Intel AMT) is
@@ -173,7 +179,12 @@ class InstallTui(Requirement):
     Disk lists every whole disk of at least 8 GiB (USB attached
     included, mounted or not) except the one holding the live medium or the
     running root, which is never offered. The engine unmounts the chosen
-    disk's other mounts before writing. The password reaches
+    disk's other mounts before writing. Messages of systemd and the kernel are
+    switched off while it runs, and every screen is drawn from nothing. After a
+    failure t goes back to the disk with the answers kept; all messages are in
+    /run/tetronos-install.log. r restarts also when the medium is out already:
+    the program is locked in memory and uses /proc/sysrq-trigger when the
+    normal restart does not happen. The password reaches
     the engine only through a 0600 file in /run that is removed when the
     engine exits, never through argv. --image FILE --size SIZE skips the
     Disk screen and installs to an image file (tests). The engine path is

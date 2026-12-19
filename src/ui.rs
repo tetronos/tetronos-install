@@ -92,12 +92,22 @@ pub fn draw(f: &mut Frame, a: &App) {
         }
         Screen::Done => {
             match a.status {
-                Some(0) => lines.push(Line::from(Span::styled("Installed. Remove the install medium and reboot.", Style::default().fg(Color::Green)))),
+                Some(0) => {
+                    lines.push(Line::from(Span::styled("TetronOS is installed.", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))));
+                    lines.push(Line::from(""));
+                    lines.push(Line::from("1. Press r to restart."));
+                    lines.push(Line::from("2. Take out the USB stick or CD when the screen goes dark."));
+                    lines.push(Line::from(format!("3. Log in as {} on the new system.", a.fields[0])));
+                    lines.push(Line::from(""));
+                    lines.push(Line::from("If this menu comes again, the computer started from the stick: take it out and restart."));
+                }
                 c => {
                     lines.push(Line::from(Span::styled(format!("Install failed (exit {}). Last output:", c.unwrap_or(-1)), Style::default().fg(Color::Red))));
                     for l in a.log.iter().rev().take(12).collect::<Vec<_>>().into_iter().rev() {
                         lines.push(Line::from(l.clone()));
                     }
+                    lines.push(Line::from(""));
+                    lines.push(Line::from(format!("All messages are in {}. After q, log in on Ctrl+Alt+F1 to read them.", crate::app::LOG)));
                 }
             }
         }
@@ -109,7 +119,8 @@ pub fn draw(f: &mut Frame, a: &App) {
         Screen::Options => "Tab switch  Space toggle  Enter next  Esc back",
         Screen::Confirm => "Enter install  Esc back",
         Screen::Install => "Installing, please wait",
-        Screen::Done => "r reboot  q quit",
+        Screen::Done if a.status == Some(0) => "r restart  q back to the live system",
+        Screen::Done => "t try again  q back to the live system",
     };
     let err = Span::styled(a.error.clone(), Style::default().fg(Color::Red));
     f.render_widget(Paragraph::new(vec![Line::from(err), Line::from(keys)]), foot);
