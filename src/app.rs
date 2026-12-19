@@ -20,6 +20,9 @@ pub struct Disk {
     pub size: u64,
     pub model: String,
     pub bus: String,
+    pub serial: String,
+    /// What is on it now, one line for each partition.
+    pub content: Vec<String>,
 }
 
 pub const MIN_DISK: u64 = 8 * 1024 * 1024 * 1024;
@@ -42,6 +45,9 @@ pub struct App {
     pub log: Vec<String>,
     pub rx: Option<Receiver<Msg>>,
     pub status: Option<i32>,
+    pub check: Check,
+    pub check_log: Vec<String>,
+    check_rx: Option<Receiver<Msg>>,
     pub quit: bool,
     pub reboot: bool,
 }
@@ -49,6 +55,14 @@ pub struct App {
 pub enum Msg {
     Line(String),
     Exit(i32),
+}
+
+/// The checks before the erase. Only `Passed` lets the install start.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Check {
+    Running,
+    Passed,
+    Failed,
 }
 
 impl App {
@@ -70,6 +84,9 @@ impl App {
             log: vec![],
             rx: None,
             status: None,
+            check: Check::Running,
+            check_log: vec![],
+            check_rx: None,
             quit: false,
             reboot: false,
         }
@@ -117,11 +134,16 @@ impl App {
                 Err(e) => self.error = e,
             },
             Screen::Options => match self.validate_options() {
-                Ok(()) => self.screen = Screen::Confirm,
+                Ok(()) => {
+                    self.screen = Screen::Confirm;
+                    self.start_check();
+                }
                 Err(e) => self.error = e,
             },
             Screen::Confirm => {
-                if self.confirm == self.confirm_word() {
+                if self.check != Check::Passed {
+                    self.error = if self.check == Check::Running { "wait for the checks" } else { "a check failed, nothing can be installed. Esc goes back" }.into();
+                } else if self.confirm == self.confirm_word() {
                     if let Err(e) = self.start() {
                         self.error = e;
                     }
@@ -138,7 +160,12 @@ impl App {
         self.screen = match self.screen {
             Screen::User if self.image.is_none() => Screen::Disk,
             Screen::Options => Screen::User,
-            Screen::Confirm => Screen::Options,
+            Screen::Confirm => {
+                // Another disk may be chosen now: the old result is worth nothing.
+                (self.check, self.check_rx) = (Check::Running, None);
+                self.confirm.clear();
+                Screen::Options
+            }
             s => s,
         };
     }
@@ -168,9 +195,38 @@ impl App {
                 a.push("--size".into());
                 a.push(s.clone());
             }
-            None => a.push(self.disks[self.disk_sel].path.clone()),
+            None => self.push_disk(&mut a),
         }
         a
+    }
+
+    /// The disk, with its serial number: names like sda can move to another
+    /// disk when something is plugged in, and the engine refuses that one.
+    fn push_disk(&self, a: &mut Vec<String>) {
+        let d = &self.disks[self.disk_sel];
+        if !d.serial.is_empty() {
+            a.extend(["--disk-serial".into(), d.serial.clone()]);
+        }
+        a.push(d.path.clone());
+    }
+
+    /// Let the engine check the disk and the install medium. It writes nothing.
+    fn start_check(&mut self) {
+        (self.check, self.check_rx) = (Check::Running, None);
+        self.check_log.clear();
+        self.confirm.clear();
+        let mut a = vec!["--check".to_string()];
+        match &self.image {
+            Some((f, s)) => a.extend(["--target-image".into(), f.clone(), "--size".into(), s.clone()]),
+            None => self.push_disk(&mut a),
+        }
+        match run_engine(&a, &[]) {
+            Ok(rx) => self.check_rx = Some(rx),
+            Err(e) => {
+                self.check = Check::Failed;
+                self.check_log.push(e);
+            }
+        }
     }
 
     /// After a failure: back to the choice of the disk, with all answers kept.
@@ -194,39 +250,9 @@ impl App {
             .map_err(|e| format!("password file: {e}"))?;
         writeln!(f, "{}", self.fields[1]).map_err(|e| e.to_string())?;
         drop(f);
-        let bin = std::env::var("TETRONOS_INSTALL_BIN").unwrap_or_else(|_| "tetronos-install".into());
-        let mut child = Command::new(bin)
-            .args(self.engine_args(&pwfile))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                let _ = std::fs::remove_file(&pwfile);
-                format!("cannot start the installer: {e}")
-            })?;
-        let (tx, rx) = channel();
-        let out = child.stdout.take().unwrap();
-        let err = child.stderr.take().unwrap();
-        let t1 = tx.clone();
-        let h1 = std::thread::spawn(move || {
-            for l in BufReader::new(out).lines().map_while(Result::ok) {
-                let _ = t1.send(Msg::Line(l));
-            }
-        });
-        let t2 = tx.clone();
-        let h2 = std::thread::spawn(move || {
-            for l in BufReader::new(err).lines().map_while(Result::ok) {
-                let _ = t2.send(Msg::Line(l));
-            }
-        });
-        std::thread::spawn(move || {
-            let _ = h1.join();
-            let _ = h2.join();
-            let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-            let _ = std::fs::remove_file("/run/tetronos-install-tui.pw");
-            let _ = tx.send(Msg::Exit(code));
-        });
+        let rx = run_engine(&self.engine_args(&pwfile), &[("TETRONOS_MEDIUM_READ", "1")]).inspect_err(|_| {
+            let _ = std::fs::remove_file(&pwfile);
+        })?;
         self.rx = Some(rx);
         self.screen = Screen::Install;
         Ok(())
@@ -234,6 +260,12 @@ impl App {
 
     /// Drain engine messages. Called every tick.
     pub fn poll(&mut self) {
+        while let Some(m) = self.check_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            match m {
+                Msg::Line(l) => self.check_log.push(clean(&l)),
+                Msg::Exit(c) => self.check = if c == 0 { Check::Passed } else { Check::Failed },
+            }
+        }
         let Some(rx) = &self.rx else { return };
         while let Ok(m) = rx.try_recv() {
             match m {
@@ -257,6 +289,39 @@ impl App {
             }
         }
     }
+}
+
+/// Start the engine. Its output and its end come through the channel.
+fn run_engine(args: &[String], env: &[(&str, &str)]) -> Result<Receiver<Msg>, String> {
+    let bin = std::env::var("TETRONOS_INSTALL_BIN").unwrap_or_else(|_| "tetronos-install".into());
+    let mut child = Command::new(bin)
+        .args(args)
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start the installer: {e}"))?;
+    let (tx, rx) = channel();
+    let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let reader = |r: Box<dyn std::io::Read + Send>| {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for l in BufReader::new(r).lines().map_while(Result::ok) {
+                let _ = tx.send(Msg::Line(l));
+            }
+        })
+    };
+    let readers = [reader(Box::new(out)), reader(Box::new(err))];
+    std::thread::spawn(move || {
+        for h in readers {
+            let _ = h.join();
+        }
+        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        let _ = std::fs::remove_file("/run/tetronos-install-tui.pw");
+        let _ = tx.send(Msg::Exit(code));
+    });
+    Ok(rx)
 }
 
 /// All messages of the engine, for when something goes wrong.
@@ -321,14 +386,42 @@ pub fn parse_disks(json: &str) -> Vec<Disk> {
             size,
             model: n["model"].as_str().unwrap_or("").trim().to_string(),
             bus: n["tran"].as_str().unwrap_or("").to_string(),
+            serial: n["serial"].as_str().unwrap_or("").trim().to_string(),
+            content: content(&n),
         });
     }
     out
 }
 
+/// What is on a disk, in words that a person knows.
+fn content(disk: &serde_json::Value) -> Vec<String> {
+    fn one(n: &serde_json::Value) -> Option<String> {
+        let s = |k: &str| n[k].as_str().unwrap_or("").trim().to_string();
+        let what = match (s("fstype").as_str(), s("parttypename").as_str()) {
+            ("", "") => return None,
+            ("BitLocker", _) => "Windows, encrypted with BitLocker".into(),
+            ("ntfs", p) if p.contains("recovery") => "Windows recovery".into(),
+            ("ntfs", _) => "Windows (ntfs)".into(),
+            ("crypto_LUKS", _) => "encrypted Linux (LUKS)".into(),
+            ("LVM2_member", _) => "Linux LVM".into(),
+            ("vfat", p) if p.contains("EFI") => "EFI start files".into(),
+            ("ext4" | "btrfs" | "xfs", _) => format!("Linux ({})", s("fstype")),
+            ("", p) => p.into(),
+            (f, _) => f.into(),
+        };
+        let size = n["size"].as_u64().or_else(|| n["size"].as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
+        let size = if size < 1_000_000_000 { format!("{} MB", size / 1_000_000) } else { human(size) };
+        let label = s("label");
+        Some(format!("{size:>8}  {what}{}", if label.is_empty() { String::new() } else { format!("  \"{label}\"") }))
+    }
+    let parts: Vec<String> = disk["children"].as_array().into_iter().flatten().filter_map(one).collect();
+    // A filesystem without partitions, as on some USB sticks.
+    if parts.is_empty() { one(disk).into_iter().collect() } else { parts }
+}
+
 pub fn list_disks() -> Vec<Disk> {
     Command::new("lsblk")
-        .args(["-J", "-b", "-o", "NAME,SIZE,MODEL,TRAN,TYPE,MOUNTPOINTS"])
+        .args(["-J", "-b", "-o", "NAME,SIZE,MODEL,TRAN,TYPE,MOUNTPOINTS,SERIAL,FSTYPE,LABEL,PARTTYPENAME"])
         .output()
         .map(|o| parse_disks(&String::from_utf8_lossy(&o.stdout)))
         .unwrap_or_default()
@@ -364,6 +457,36 @@ mod tests {
         assert_eq!(clean("(Reading database ... \r(Reading database ... 5%\r(Reading database ... 100%\r"), "(Reading database ... 100%");
         assert_eq!(clean("a\tb\x1b[31mred"), "a    b[31mred");
         assert_eq!((clean(""), clean("\r")), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn says_what_is_on_a_disk() {
+        let j = r#"{"blockdevices":[{"name":"sda","size":500107862016,"model":"SSD","tran":"sata","type":"disk","serial":" S1 ","fstype":null,"mountpoints":[null],"children":[
+          {"name":"sda1","size":104857600,"type":"part","fstype":"vfat","label":"SYSTEM","parttypename":"EFI System","mountpoints":[null]},
+          {"name":"sda2","size":16777216,"type":"part","fstype":null,"label":null,"parttypename":"Microsoft reserved","mountpoints":[null]},
+          {"name":"sda3","size":400000000000,"type":"part","fstype":"BitLocker","label":null,"parttypename":"Microsoft basic data","mountpoints":[null]},
+          {"name":"sda4","size":99000000000,"type":"part","fstype":"ext4","label":"home","parttypename":"Linux filesystem","mountpoints":[null]}]},
+         {"name":"sdb","size":64000000000,"model":"empty","tran":"usb","type":"disk","serial":null,"fstype":null,"mountpoints":[null]}]}"#;
+        let d = parse_disks(j);
+        assert_eq!(d[0].serial, "S1");
+        let c: Vec<&str> = d[0].content.iter().map(|s| s.trim()).collect();
+        assert_eq!(c, ["104 MB  EFI start files  \"SYSTEM\"", "16 MB  Microsoft reserved", "400 GB  Windows, encrypted with BitLocker", "99 GB  Linux (ext4)  \"home\""]);
+        assert!(d[1].content.is_empty());
+    }
+
+    #[test]
+    fn nothing_is_erased_before_the_checks_passed() {
+        let mut a = App::new(Some(("x".into(), "10G".into())));
+        (a.screen, a.confirm) = (Screen::Confirm, "yes".into());
+        for (c, say) in [(Check::Running, "wait for the checks"), (Check::Failed, "a check failed")] {
+            a.check = c;
+            a.next();
+            assert!(a.screen == Screen::Confirm && a.error.contains(say) && a.status.is_none(), "{}", a.error);
+        }
+        // Going back throws the result away.
+        (a.check, a.confirm) = (Check::Passed, "yes".into());
+        a.back();
+        assert!(a.check == Check::Running && a.confirm.is_empty());
     }
 
     #[test]
