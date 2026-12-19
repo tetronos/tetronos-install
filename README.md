@@ -19,6 +19,7 @@ version = 1
 
 [machine]
 hostname = "nuc1"                  # optional
+screen = "auto"                    # optional: a picture without a monitor, for a remote screen. Or a name such as "HDMI-A-1"
 
 [disk]                             # ERASED. Exactly one disk must match. One of the two is enough
 model = "DISK MODEL"

@@ -37,7 +37,7 @@ def case(iso, name):
     subprocess.run(["truncate", "-s", "12G", f"{d}/disk.raw"], check=True)
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", f"{d}/key", "-C", "test"], check=True)
     hashed = subprocess.check_output(["openssl", "passwd", "-6", "test-only"], text=True).strip()
-    open(f"{d}/install.toml", "w").write(f'version = 1\n[machine]\nhostname = "vmtest"\n[disk]\nserial = "{"OTHER" if name == "serial" else "TESTDISK1"}"\n[user]\nname = "tester"\n'
+    open(f"{d}/install.toml", "w").write(f'version = 1\n[machine]\nhostname = "vmtest"\nscreen = "HDMI-A-1"\n[disk]\nserial = "{"OTHER" if name == "serial" else "TESTDISK1"}"\n[user]\nname = "tester"\n'
         f'password_hash = "{hashed}"\nssh_keys = ["{open(f"{d}/key.pub").read().strip()}"]\n' + (f'[rootfs]\nsha256 = "{"0" * 64}"\n' if name == "sha" else ""))
     def ssh(cmd):
         return subprocess.run(["ssh", "-i", f"{d}/key", "-p", str(port), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "StrictHostKeyChecking=no",
@@ -79,6 +79,7 @@ def case(iso, name):
             o = (r.stdout.split() + [""] * 5)[:5]; check(f"new system {run} answers by ssh key, from the disk", o[0] == "vmtest" and o[1] == "/dev/nvme0n1p4", " ".join(o)); ids.append(o[2])
             p = ssh("sudo -n true; stat -c '%a %U' ~/.ssh ~/.ssh/authorized_keys; sudo -S -p '' true <<<test-only && echo password-ok; ls /etc/tetron/pending-invite 2>&1 | tail -1")
             check(f"password hash and key file {run}", "password-ok" in p.stdout and "700 tester\n600 tester" in p.stdout, "")
+            check(f"screen option {run}", "video=HDMI-A-1:1024x768@60e" in ssh("cat /proc/cmdline").stdout)
             kill(d)
         check("the second install is a new system", ids[0] != ids[1] and all(len(i) == 32 for i in ids)); return fails
     finally:
