@@ -5,6 +5,39 @@ The installer of [TetronOS](https://github.com/tetronos/tetron-os): copies the r
 - `scripts/tetronos-install`: the engine (POSIX sh). `tetronos-install --help`.
 - `tetronos-install-tui`: the full screen front end (Rust, ratatui), static musl. The boot menu entry "Install TetronOS" starts it on tty1 (`packaging/files/tetronos-install-tui.service`); when it ends, the screen shows the tetron console on tty3.
 
+- `scripts/tetronos-install-unattended`: installs with nobody in front of the machine, from a small ISO made by [tetron-netboot](https://github.com/tetronos/tetron-netboot). Runs only with `tetronos.unattended` on the kernel line.
+- `scripts/tetronos-install-remote`: the command on your own computer that does all of it, for example over Intel AMT with [tetron-amttui](https://github.com/tetronos/tetron-amttui). `--help` explains the steps.
+
+## Unattended install
+
+```sh
+tetronos-install-remote --iso TETRONOS.iso --config install.toml --amt NAME --tty ttyS4 --ioport 0x30a0
+```
+
+```toml
+version = 1
+
+[machine]
+hostname = "nuc1"                  # optional
+
+[disk]                             # ERASED. Exactly one disk must match. One of the two is enough
+model = "DISK MODEL"
+serial = "SERIAL NUMBER"
+
+[user]
+name = "ops"
+password_hash = "$6$..."           # from: openssl passwd -6
+ssh_keys = ["ssh-ed25519 ..."]     # optional
+
+[tetron]
+invite = "..."                     # optional, joins this network at the first start
+
+[finish]
+action = "reboot"                  # optional: reboot, poweroff or halt
+```
+
+The ISO is detached before the disk is erased, and the permission to erase is given once. If the answers, the disk or the download are wrong, the disk stays as it was.
+
 ## Install
 
 TetronOS live ISOs carry it. The `.deb` (amd64) is attached to each release and is in the [tetronos apt repository](https://tetronos.github.io/apt/) as `tetronos-install`.
@@ -14,6 +47,8 @@ TetronOS live ISOs carry it. The `.deb` (amd64) is attached to each release and 
 ```sh
 cargo build --release --target x86_64-unknown-linux-musl
 cargo test
+tests/test_unattended.py              # checks of the unattended install, no machine needed
+tests/vm-unattended.py ISO            # the whole unattended install in a VM, and its failures
 tests/vm-install.py ISO bios|uefi     # install from a live ISO in a VM onto a second disk, then boot it
 ```
 
