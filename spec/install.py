@@ -103,6 +103,16 @@ class InstallBootloader(Requirement):
     stays), and keeps the plain text menu when the medium has no theme."""
 
 
+class InstallScreenOption(Requirement):
+    """--screen auto|NAME (machine.screen in install.toml) keeps a graphics
+    output on without a monitor, so that a remote screen (KVM of Intel AMT) is
+    not black. The kernel option video=NAME:1024x768@60e goes into
+    /etc/default/grub.d/remote-screen.cfg, the file that tetron-amttui writes
+    and removes too. auto takes the first output that is free (HDMI, DVI, DP,
+    eDP) and does nothing when a monitor with EDID data is connected, or when
+    there is no output. It never makes an install fail. Default off."""
+
+
 class InstallUnattended(Requirement):
     """tetronos-install-unattended (python3, stdlib only) installs with nobody
     in front of the machine. Its unit runs only with tetronos.unattended on

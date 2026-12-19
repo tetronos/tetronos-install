@@ -11,7 +11,7 @@ install -m 0755 "$here/scripts/tetronos-install" "$here/scripts/tetronos-install
 install -m 0644 "$here/packaging/files/tetronos-install-unattended.service" "$w/root/usr/lib/systemd/system/"
 # what `systemctl enable` does; the image build does it for the other units of the installer
 mkdir -p "$w/root/etc/systemd/system/graphical.target.wants"
-ln -s /usr/lib/systemd/system/tetronos-install-unattended.service "$w/root/etc/systemd/system/graphical.target.wants/"
+ln -sf /usr/lib/systemd/system/tetronos-install-unattended.service "$w/root/etc/systemd/system/graphical.target.wants/"
 mksquashfs "$w/root" "$w/filesystem.squashfs" -quiet -no-progress -comp zstd -Xcompression-level 6
 xorriso -indev "$in" -outdev "$out" -map "$w/filesystem.squashfs" /live/filesystem.squashfs -boot_image any replay 2>&1 | grep -E 'FAILURE|completed successfully'
 [ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:$SUDO_GID" "$out"

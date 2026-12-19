@@ -21,7 +21,7 @@ class Stop(Exception):
 # Section -> key -> (type, needed). An unknown key is an error: a spelling mistake must not become a wrong install.
 KEYS = {
     "":        {"version": (int, True)},
-    "machine": {"hostname": (str, False)},
+    "machine": {"hostname": (str, False), "screen": (str, False)},
     "disk":    {"model": (str, False), "serial": (str, False)},
     "user":    {"name": (str, True), "password_hash": (str, True), "ssh_keys": (list, False)},
     "rootfs":  {"sha256": (str, True)},
@@ -59,6 +59,7 @@ def read_config(text):
         must(isinstance(k, str) and re.fullmatch(r"(ssh|ecdsa|sk)-[a-z0-9@.-]+ [A-Za-z0-9+/=]+( [^\n\r]*)?", k), "user.ssh_keys must be public keys")
     must(re.fullmatch(r"[0-9a-f]{64}", out["rootfs"]["sha256"]), "rootfs.sha256 must have 64 hex digits")
     must(re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", out["machine"].get("hostname", "x")), "machine.hostname is not a valid name")
+    must(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,31}", out["machine"].get("screen", "auto")), "machine.screen must be auto or the name of an output, such as HDMI-A-1")
     must(out["finish"].get("action", "reboot") in ("reboot", "poweroff", "halt"), "finish.action must be reboot, poweroff or halt")
     return out
 
@@ -127,6 +128,7 @@ def sha256(path):
 def engine(c, disk):
     a = ["tetronos-install", "--yes", "--user", c["user"]["name"], "--password-hash-file", private("hash", c["user"]["password_hash"] + "\n")]
     if "hostname" in c["machine"]: a += ["--hostname", c["machine"]["hostname"]]
+    if "screen" in c["machine"]: a += ["--screen", c["machine"]["screen"]]
     if "ssh_keys" in c["user"]: a += ["--ssh-keys-file", private("keys", "\n".join(c["user"]["ssh_keys"]) + "\n")]
     if "invite" in c["tetron"]: a += ["--invite-file", private("invite", c["tetron"]["invite"] + "\n")]
     return a + [disk]

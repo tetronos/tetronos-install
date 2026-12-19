@@ -4,19 +4,20 @@
 #        tetronos-install --user NAME [options] --target-image FILE --size 10G
 # Options: --hostname H (tetronos-XXXX, random hex)  --password-file F  --autologin
 #          --password-hash-file F (crypt hash, instead of a password)  --ssh-keys-file F (authorized_keys of the user)
+#          --screen auto|NAME (a picture without a monitor, for a remote screen; NAME such as HDMI-A-1)
 #          --invite-file F  --source DIR  --yes  --no-boot (skip grub, tests)
 #          --fetch-deps (prototype: apt install grub and fsck tools in the target, needs network)
 # Spec: spec/install.py. Prototype: POSIX sh, root only, no network.
 set -eu
 
-HOSTNAME_=''; USER_=''; PWFILE=''; HASHFILE=''; KEYFILE=''; AUTOLOGIN=''; INVITE=''; SRC=''; YES=''; NOBOOT=''; FETCH=''; IMG=''; SIZE=''; DISK=''
+HOSTNAME_=''; USER_=''; PWFILE=''; HASHFILE=''; KEYFILE=''; AUTOLOGIN=''; SCREEN=''; INVITE=''; SRC=''; YES=''; NOBOOT=''; FETCH=''; IMG=''; SIZE=''; DISK=''
 MNT=/run/tetronos-install-mnt
 LOOP=
 
 die() { echo "tetronos-install: $*" >&2; exit 1; }
 say() { echo "== $(date +%H:%M:%S) $*"; }
 
-usage() { sed -n 2,8p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n 2,9p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -26,6 +27,7 @@ while [ $# -gt 0 ]; do
 	--password-hash-file) HASHFILE=${2:?}; shift 2 ;;
 	--ssh-keys-file) KEYFILE=${2:?}; shift 2 ;;
 	--autologin) AUTOLOGIN=1; shift ;;
+	--screen) SCREEN=${2:?}; shift 2 ;;
 	--invite-file) INVITE=${2:?}; shift 2 ;;
 	--source) SRC=${2:?}; shift 2 ;;
 	--target-image) IMG=${2:?}; shift 2 ;;
@@ -47,6 +49,7 @@ case "$USER_" in *[!a-z0-9_-]*|[!a-z_]*) die "bad user name: $USER_" ;; esac
 case "$HOSTNAME_" in *[!A-Za-z0-9.-]*|"") die "bad hostname" ;; esac
 [ -n "$IMG" ] || [ -n "$DISK" ] || usage
 [ -z "$IMG" ] || [ -n "$SIZE" ] || die "--target-image needs --size"
+case "$SCREEN" in -*|*[!A-Za-z0-9-]*) die "bad --screen: auto or the name of an output, such as HDMI-A-1" ;; esac
 [ -z "$INVITE" ] || [ -f "$INVITE" ] || die "invite file not found"
 [ -z "$PWFILE" ] || [ -f "$PWFILE" ] || die "password file not found"
 [ -z "$HASHFILE" ] || [ -f "$HASHFILE" ] || die "password hash file not found"
@@ -208,6 +211,26 @@ EOF
 
 chr() { chroot "$MNT" "$@"; }
 
+# Linux switches the graphics outputs off without a monitor, and a remote screen (Intel AMT) is black then. This gives
+# the kernel option that keeps one on. auto: the first free output, or nothing if a monitor is connected here.
+# An output that is on without a monitor says "connected" too, but has no EDID, the data of a monitor.
+screen_option() {
+	name=$SCREEN
+	if [ "$name" = auto ]; then
+		name=
+		for c in "${TETRONOS_DRM:-/sys/class/drm}"/card*-HDMI-* "${TETRONOS_DRM:-/sys/class/drm}"/card*-DVI-* "${TETRONOS_DRM:-/sys/class/drm}"/card*-DP-* "${TETRONOS_DRM:-/sys/class/drm}"/card*-eDP-*; do
+			[ -e "$c/status" ] || continue
+			if [ "$(cat "$c/status")" = connected ] && [ "$(wc -c < "$c/edid")" -gt 0 ]; then
+				say "screen: a monitor is connected at ${c##*/}, nothing to do" >&2; return 0
+			fi
+			[ -n "$name" ] || { name=${c##*/}; name=${name#*-}; }
+		done
+		[ -n "$name" ] || { say "screen: no graphics output found, nothing to do" >&2; return 0; }
+	fi
+	say "screen: $name stays on without a monitor" >&2
+	echo "video=$name:1024x768@60e"
+}
+
 step_user() {
 	say "user $USER_"
 	groups=$(chr id -nG "$LIVEUSER" 2>/dev/null | tr ' ' ',' || true)
@@ -304,6 +327,8 @@ step_boot() {
 	[ -z "$NOBOOT" ] || { say "bootloader skipped (--no-boot)"; return; }
 	say "grub"
 	cmd="console=tty0 console=ttyS0,115200n8"
+	video=
+	[ -z "$SCREEN" ] || video=$(screen_option)
 	# in the target chroot when it has grub (installed image); else the host tools
 	# (prototype test against an ISO squashfs that has no grub yet)
 	if chr sh -c "command -v grub-install" >/dev/null 2>&1; then
@@ -351,9 +376,14 @@ set menu_color_highlight=black/white
 EOF
 XEOF
 		chmod 755 "$MNT/etc/grub.d/06_tetronos_colors"
+		# A file of its own, so that it can be taken away again. The same one as tetron-amttui uses.
+		if [ -n "$video" ]; then
+			mkdir -p "$MNT/etc/default/grub.d"
+			echo "GRUB_CMDLINE_LINUX_DEFAULT=\"\$GRUB_CMDLINE_LINUX_DEFAULT $video\"" > "$MNT/etc/default/grub.d/remote-screen.cfg"
+		fi
 		chr update-grub 2>&1 | sed 's/^/  /'
 	else
-		static_grub_cfg "$cmd"
+		static_grub_cfg "$cmd${video:+ $video}"
 	fi
 }
 
