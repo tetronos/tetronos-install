@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Install TetronOS on a machine over the network, with nobody in front of it. Runs on your own computer. ERASES A DISK of that machine.
+
+usage: tetronos-install-remote --iso TETRONOS.iso --config install.toml (--amt NAME | --start COMMAND) [options]
+
+  --iso FILE       the TetronOS ISO. Its system must have tetronos-install-unattended
+  --config FILE    the answers. [rootfs] can be left out, it is taken from the ISO
+  --amt NAME       start the machine NAME of tetron-amttui. It is POWERED OFF HARD first
+  --start COMMAND  any other command that starts the machine from {iso}. It must run as long as the ISO is needed and let go of it at SIGTERM
+  --tty, --ioport, --bind, --port   passed on to tetron-netboot
+  --log DIR        keep the logs here (default: a new folder in ~/.local/state/tetronos-install-remote)
+  --yes            do not ask. Without it the word yes is needed
+  --no-ssh         do not wait for the installed system
+
+What happens: the small ISO is made, the machine starts from it, checks the answers, its disk and its root filesystem, and asks for permission.
+The ISO is detached before the permission is given, so the machine can not start the install a second time. Ends with 0 when the new system
+answers. Needs tetron-netboot, tetron-amttui (with --amt) and ssh in the PATH."""
+import argparse, importlib.machinery, importlib.util, os, queue, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+
+def load_checks():
+    """The machine checks the answers with the same code. A mistake should show up here, and not after 10 minutes."""
+    p = os.path.join(os.path.dirname(os.path.realpath(__file__)), "tetronos-install-unattended")
+    sys.dont_write_bytecode = True
+    loader = importlib.machinery.SourceFileLoader("unattended", p)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("unattended", loader)); loader.exec_module(m); return m
+
+T0 = time.monotonic()
+def say(*a): print(f"{time.strftime('%T')} {time.monotonic()-T0:6.0f} s ", *a, flush=True)
+
+class Failed(Exception): pass
+
+def stop(p, seconds=30):
+    """End a helper and wait, so that it can clean up behind itself."""
+    if p is None or p.poll() is not None: return
+    p.terminate()
+    try: p.wait(seconds)
+    except subprocess.TimeoutExpired: p.kill(); p.wait()
+
+def follow(p, log, q):
+    """Copy the output of the server into the log, and hand it on line by line."""
+    with open(log, "w") as f:
+        for line in p.stdout: f.write(line); f.flush(); q.put(line.rstrip("\n"))
+    q.put(None)
+
+def port_open(addr, port=22):
+    try:
+        with socket.create_connection((addr, port), 3) as s: s.settimeout(3); return s.recv(4) == b"SSH-"
+    except OSError: return False
+
+def main():
+    ap = argparse.ArgumentParser(usage=__doc__, add_help=False); ap.add_argument("-h", "--help", action="store_true")
+    for x in ("iso", "config", "amt", "start", "tty", "ioport", "bind", "port", "log"): ap.add_argument("--" + x)
+    ap.add_argument("--yes", action="store_true"); ap.add_argument("--no-ssh", action="store_true"); a = ap.parse_args()
+    if a.help: print(__doc__); return 0
+    if not a.iso or not a.config or bool(a.amt) == bool(a.start): raise Failed("needed: --iso, --config, and --amt or --start. See --help")
+    netboot = shutil.which("tetron-netboot") or sys.exit("tetron-netboot is not in the PATH")
+    # ----- the answers, complete and checked
+    u = load_checks(); text = open(a.config).read()
+    if not re.search(r"^\s*\[rootfs\]", text, re.M):
+        r = subprocess.run([netboot, "sums", "--iso", a.iso], capture_output=True, text=True)
+        if r.returncode: raise Failed(r.stderr.strip())
+        text = text.rstrip("\n") + f'\n\n[rootfs]\nsha256 = "{r.stdout.split()[0]}"\n'
+    try: c = u.read_config(text)
+    except u.Stop as e: raise Failed(str(e))
+    who = f"machine {a.amt}" if a.amt else "the machine that --start starts"
+    print(f"{who}: the disk {c['disk']} will be ERASED. User {c['user']['name']}, host name {c['machine'].get('hostname', '(random)')}.")
+    if a.amt: print(f"{a.amt} is powered off hard first if it is on.")
+    if not a.yes and input("Type yes to go on: ") != "yes": raise Failed("ended, nothing was done")
+    log = a.log or os.path.expanduser(time.strftime("~/.local/state/tetronos-install-remote/%Y-%m-%d_%H%M%S")); os.makedirs(log, exist_ok=True)
+    # ----- the small ISO holds the password hash and maybe an invite: a private folder in memory, removed at the end
+    d = tempfile.mkdtemp(prefix="tetronos-install-", dir=os.environ.get("XDG_RUNTIME_DIR")); server = start = None
+    try:
+        with open(f"{d}/install.toml", "w") as f: f.write(text)
+        iso, gate = f"{d}/small.iso", f"{d}/go"
+        args = [netboot, "run", "--iso", a.iso, "--out", iso, "--add", f"{d}/install.toml", "--option", "tetronos.unattended", "--gate", gate]
+        for x in ("tty", "ioport", "bind", "port"): args += [f"--{x}", getattr(a, x)] if getattr(a, x) else []
+        server = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        q = queue.Queue(); threading.Thread(target=follow, args=(server, f"{log}/netboot.log", q), daemon=True).start()
+        # Generous: over Intel AMT the start takes 10 minutes. `limit` is for the step that is waited for.
+        end = time.monotonic() + 120; addr = None; waiting = "the small ISO"
+        while True:
+            if start is not None and start.poll() is not None: raise Failed(f"the start command ended too early, see {log}/start.log")
+            if time.monotonic() > end: raise Failed(f"waited too long for {waiting}. The disk was not touched" if waiting != "the install" else "the install takes too long")
+            try: line = q.get(timeout=1)
+            except queue.Empty: continue
+            if line is None: raise Failed(f"tetron-netboot ended: {open(f'{log}/netboot.log').read().strip().splitlines()[-1]}")
+            if line.startswith("serving."):
+                say("small ISO is ready, starting the machine")
+                cmd = ["tetron-amttui", "boot", a.amt, iso, "--power-off"] if a.amt else [x.replace("{iso}", iso) for x in shlex.split(a.start)]
+                start = subprocess.Popen(cmd, stdout=open(f"{log}/start.log", "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+                end = time.monotonic() + 2400; waiting = "the live system"; continue
+            m = re.match(r"\S+ (\S+) (.*)", line)
+            if not m: continue
+            if re.search(r"loads |%|all .* sent|BROKEN", line): say(m.group(2))
+            s = re.fullmatch(r"stage (\S+)", m.group(2))
+            if not s: continue
+            addr = m.group(1); say("machine:", s.group(1))
+            if s.group(1) == "ready":
+                # The order matters: first the ISO goes away, then the disk may be erased.
+                stop(start); start = None; say("ISO detached, giving permission")
+                open(gate, "w").close(); end = time.monotonic() + 1200; waiting = "the install"
+            elif s.group(1) == "failed": raise Failed("the machine reports a failure. Its console says why")
+            elif s.group(1) == "installed": break
+        if a.no_ssh: say("installed"); return 0
+        # ----- the new system. It can get another address, so its name is tried as well
+        say("waiting for the new system"); end = time.monotonic() + 600; names = [addr] + ([c["machine"]["hostname"]] if "hostname" in c["machine"] else [])
+        time.sleep(20)  # the live system still answers while it shuts down
+        while time.monotonic() < end:
+            for n in names:
+                if not port_open(n): continue
+                r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
+                                    f"{c['user']['name']}@{n}", "hostname; findmnt -no SOURCE /"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                if r.returncode == 0 and "/dev/" in r.stdout: say(f"the new system answers at {n}: " + " ".join(r.stdout.split())); return 0
+                # Without a key of ours the open port is all there is to see.
+                if "ssh_keys" not in c["user"]: say(f"SSH is open at {n}. No ssh_keys in the answers, so the login was not tried"); return 0
+            time.sleep(3)
+        raise Failed("installed, but the new system did not answer within 10 minutes")
+    finally:
+        stop(start); stop(server); shutil.rmtree(d, ignore_errors=True); print("logs:", log)
+
+if __name__ == "__main__":
+    # `kill` must run the cleanup as well.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    try: sys.exit(main())
+    except Failed as e: sys.exit(f"tetronos-install-remote: {e}")
+    except KeyboardInterrupt: sys.exit("tetronos-install-remote: ended by Ctrl-C")

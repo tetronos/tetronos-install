@@ -59,7 +59,8 @@ class InstallUser(Requirement):
     """The installer creates --user (required, no default) with
     useradd -m and the supplementary groups of the live user, and sets
     the password from --password-file (one line, plain text, read once and
-    never in argv) or an interactive prompt. The live user does not exist
+    never in argv), --password-hash-file (a sha512crypt or yescrypt hash, for
+    remote installs: the password never reaches the machine) or an interactive prompt. The live user does not exist
     on the target. An empty password is refused. Root login stays locked.
     Skeleton files come from /etc/skel (the Files app directories)."""
 
@@ -69,7 +70,8 @@ class InstallSshPolicy(Requirement):
     of the edition is kept (sshd enabled on the Server edition, off on the
     Desktop edition) and password login is allowed because the installed
     user has a password that is not the public live password. The
-    installer adds no ssh key and no ssh option, and removes the live
+    installer adds no ssh option, and no ssh key unless --ssh-keys-file is
+    given (then ~/.ssh/authorized_keys of --user, 0600). It removes the live
     drop-in 40-tetronos-live-password.conf together with the live-config
     package."""
 
@@ -99,6 +101,23 @@ class InstallBootloader(Requirement):
     (/boot/grub/live-theme and /boot/grub on /run/live/medium) to
     /boot/grub/themes/tetronos, sets GRUB_THEME and gfxterm output (serial
     stays), and keeps the plain text menu when the medium has no theme."""
+
+
+class InstallUnattended(Requirement):
+    """tetronos-install-unattended (python3, stdlib only) installs with nobody
+    in front of the machine. Its unit runs only with tetronos.unattended on
+    the kernel line, which only a small boot ISO of tetron-netboot has. It
+    reads /extra/install.toml from that ISO into memory and unmounts the ISO.
+    Unknown keys are errors. The disk is named by model or serial number and
+    exactly one disk must match. The SHA-256 of the root filesystem must be
+    right. It then reports the step ready and asks the HTTP server for
+    permission. Without it nothing is written, and it ends after 10 minutes.
+    Any failure is reported and shown on the console, and it never restarts
+    the machine after a failure. tetronos-install-remote runs on the computer
+    of the user: it checks the answers with the same code, makes the small
+    ISO, starts the machine, detaches the ISO before it gives the permission,
+    once, and waits for the new system. Secrets stay out of argv, logs and the
+    kernel line. tests/vm-unattended.py runs the whole chain and its failures."""
 
 
 class InstallToolsInImage( Requirement):

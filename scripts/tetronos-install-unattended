@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Install TetronOS without anybody in front of the machine.
+
+Runs in the live system that was started from a small boot ISO of tetron-netboot. It takes the answers from /extra/install.toml on that ISO,
+checks everything that can be checked, and reports its steps to the HTTP server the system came from. Before the disk is erased it asks that
+server for permission. The engine tetronos-install does the work.
+
+usage: tetronos-install-unattended                 (the service, see ConditionKernelCommandLine in its unit)
+       tetronos-install-unattended --check FILE    only check an install.toml, on any computer"""
+import hashlib, json, os, re, subprocess, sys, time, tomllib, urllib.error, urllib.request
+
+LABEL = "TETRON_NETBOOT"                                     # name of the small ISO
+SQUASHFS = "/run/live/medium/live/filesystem.squashfs"       # where live-boot keeps the root filesystem
+WORK = "/run/tetronos-unattended"                            # in memory
+GO_WAIT = 600                                                # seconds to wait for the permission
+
+class Stop(Exception):
+    """A reason to end. Nothing was changed on the disk, unless the engine runs already."""
+
+# ----- answers ---------------------------------------------------------------------------------------------------------------------------
+# Section -> key -> (type, needed). An unknown key is an error: a spelling mistake must not become a wrong install.
+KEYS = {
+    "":        {"version": (int, True)},
+    "machine": {"hostname": (str, False)},
+    "disk":    {"model": (str, False), "serial": (str, False)},
+    "user":    {"name": (str, True), "password_hash": (str, True), "ssh_keys": (list, False)},
+    "rootfs":  {"sha256": (str, True)},
+    "finish":  {"action": (str, False)},
+    "tetron":  {"invite": (str, False)},
+}
+
+def read_config(text):
+    try: doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e: raise Stop(f"install.toml: {e}")
+    top = {k: v for k, v in doc.items() if not isinstance(v, dict)}
+    out = {}
+    for name in doc:
+        if isinstance(doc[name], dict) and name not in KEYS: raise Stop(f"install.toml: unknown section [{name}]")
+    for section, keys in KEYS.items():
+        have = doc.get(section, {}) if section else top
+        if not isinstance(have, dict): raise Stop(f"install.toml: {section} must be a section")
+        for k in have:
+            if k not in keys: raise Stop(f"install.toml: unknown key {section + '.' if section else ''}{k}")
+        for k, (kind, needed) in keys.items():
+            where = f"{section + '.' if section else ''}{k}"
+            if k not in have:
+                if needed: raise Stop(f"install.toml: {where} is missing")
+                continue
+            if type(have[k]) is not kind or have[k] in ("", []): raise Stop(f"install.toml: {where} must be a {kind.__name__} and not empty")
+        out[section] = have
+    def must(ok, what):
+        if not ok: raise Stop(f"install.toml: {what}")
+    must(out[""]["version"] == 1, "version must be 1")
+    must(out["disk"], "disk.serial or disk.model is needed. It is never guessed which disk is erased")
+    must(re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", out["user"]["name"]), "user.name is not a valid user name")
+    must(re.fullmatch(r"\$6\$[^\s:]+\$[^\s:]+|\$y\$[^\s:]+\$[^\s:]+\$[^\s:]+", out["user"]["password_hash"]),
+         "user.password_hash must be a hash, from: openssl passwd -6")
+    for k in out["user"].get("ssh_keys", []):
+        must(isinstance(k, str) and re.fullmatch(r"(ssh|ecdsa|sk)-[a-z0-9@.-]+ [A-Za-z0-9+/=]+( [^\n\r]*)?", k), "user.ssh_keys must be public keys")
+    must(re.fullmatch(r"[0-9a-f]{64}", out["rootfs"]["sha256"]), "rootfs.sha256 must have 64 hex digits")
+    must(re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", out["machine"].get("hostname", "x")), "machine.hostname is not a valid name")
+    must(out["finish"].get("action", "reboot") in ("reboot", "poweroff", "halt"), "finish.action must be reboot, poweroff or halt")
+    return out
+
+# ----- disk ------------------------------------------------------------------------------------------------------------------------------
+def pick_disk(want, text):
+    """The one disk with this model and serial number. `text`: output of lsblk -J."""
+    disks = [d for d in json.loads(text)["blockdevices"] if d["type"] == "disk" and not d["ro"]]
+    clean = lambda s: (s or "").strip()
+    found = [d for d in disks if all(clean(d[k]) == v.strip() for k, v in want.items())]
+    if len(found) != 1:
+        have = "; ".join(f"model {clean(d['model'])!r} serial {clean(d['serial'])!r}" for d in disks if clean(d["model"]) or clean(d["serial"])) or "none"
+        raise Stop(f"{len(found)} disks match, exactly one must. Disks here: {have}")
+    return found[0]["path"]
+
+# ----- talking to the server ---------------------------------------------------------------------------------------------------------------
+def server_url(cmdline):
+    m = re.search(r"(?:^|\s)fetch=(http://\S+)/filesystem\.squashfs(?:\s|$)", cmdline)
+    if not m: raise Stop("the system was not loaded over HTTP, so there is no server to ask")
+    return m.group(1)
+
+def get(url):
+    """Status code, or None without an answer."""
+    try:
+        with urllib.request.urlopen(url, timeout=10) as r: return r.status
+    except urllib.error.HTTPError as e: return e.code
+    except OSError: return None
+
+def stage(url, name, text=""):
+    # On the console first, it needs no network. A report that does not arrive is no reason to stop.
+    print(f"TETRONOS-INSTALL: stage={name} {text}".rstrip(), flush=True)
+    for _ in range(3):
+        if url is None or get(f"{url}/status/{name}") == 200: return
+        time.sleep(2)
+
+def wait_for_go(url, seconds=GO_WAIT):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if get(f"{url}/go") == 200: return
+        time.sleep(3)
+    raise Stop(f"no permission within {seconds} s")
+
+# ----- the install -------------------------------------------------------------------------------------------------------------------------
+def take_config():
+    """Copy the answers from the ISO into memory, and let go of the ISO: it is detached before the disk is touched."""
+    dev = f"/dev/disk/by-label/{LABEL}"
+    for _ in range(30):
+        if os.path.exists(dev): break
+        time.sleep(1)
+    else: raise Stop(f"the small ISO ({LABEL}) is not there")
+    os.makedirs(f"{WORK}/iso", mode=0o700, exist_ok=True)
+    subprocess.run(["mount", "-o", "ro", dev, f"{WORK}/iso"], check=True)
+    try:
+        with open(f"{WORK}/iso/extra/install.toml") as f: return f.read()
+    except OSError as e: raise Stop(f"install.toml: {e.strerror}")
+    finally: subprocess.run(["umount", f"{WORK}/iso"], check=True)
+
+def private(name, text):
+    """A file only root can read. It is in memory and gone after the restart."""
+    path = f"{WORK}/{name}"
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f: f.write(text)
+    return path
+
+def sha256(path):
+    with open(path, "rb") as f: return hashlib.file_digest(f, "sha256").hexdigest()
+
+def engine(c, disk):
+    a = ["tetronos-install", "--yes", "--user", c["user"]["name"], "--password-hash-file", private("hash", c["user"]["password_hash"] + "\n")]
+    if "hostname" in c["machine"]: a += ["--hostname", c["machine"]["hostname"]]
+    if "ssh_keys" in c["user"]: a += ["--ssh-keys-file", private("keys", "\n".join(c["user"]["ssh_keys"]) + "\n")]
+    if "invite" in c["tetron"]: a += ["--invite-file", private("invite", c["tetron"]["invite"] + "\n")]
+    return a + [disk]
+
+def main():
+    url = None
+    try:
+        with open("/proc/cmdline") as f: url = server_url(f.read())
+        stage(url, "live")
+        c = read_config(take_config())
+        disk = pick_disk(c["disk"], subprocess.check_output(["lsblk", "-J", "-d", "-o", "PATH,TYPE,RO,MODEL,SERIAL"], text=True))
+        if sha256(SQUASHFS) != c["rootfs"]["sha256"]: raise Stop("the root filesystem is damaged or another one: its SHA-256 is wrong")
+        stage(url, "ready", f"will erase {disk}. Waiting for permission")
+        wait_for_go(url)
+        stage(url, "installing")
+        # From here on the disk is changed.
+        if subprocess.run(engine(c, disk), stdin=subprocess.DEVNULL).returncode != 0: raise Stop("the engine failed, see the messages above")
+        subprocess.run(["sync"])
+        action = c["finish"].get("action", "reboot")
+        stage(url, "installed", f"next: {action}")
+        if action != "halt": subprocess.run(["systemctl", action])
+        return 0
+    except Exception as e:  # whatever it is, the one who waits must hear about it
+        print(f"TETRONOS-INSTALL: {e if isinstance(e, Stop) else repr(e)}", flush=True)
+        stage(url, "failed")
+        return 1
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--check":
+        try:
+            with open(sys.argv[2]) as f: read_config(f.read())
+        except (Stop, OSError) as e: sys.exit(f"tetronos-install-unattended: {e}")
+        print("ok"); sys.exit(0)
+    if len(sys.argv) != 1: sys.exit(__doc__)
+    if os.geteuid() != 0: sys.exit("tetronos-install-unattended: must run as root")
+    sys.exit(main())

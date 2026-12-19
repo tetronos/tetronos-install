@@ -13,7 +13,7 @@ section = "admin"
 license = "MPL-2.0"
 homepage = "https://github.com/tetronos/tetronos-install"
 depends = ["grub2-common", "grub-pc-bin", "grub-efi-amd64-bin", "e2fsprogs", "dosfstools",
-           "rsync", "zstd", "util-linux", "fdisk", "openssl", "initramfs-tools"]
+           "rsync", "zstd", "util-linux", "fdisk", "openssl", "initramfs-tools", "python3"]
 smoke = "tetronos-install-tui --version"
 
 [[files]]
@@ -25,6 +25,16 @@ mode = "0755"
 src = "../scripts/tetronos-install"
 dst = "usr/sbin/tetronos-install"
 mode = "0755"
+
+[[files]]
+src = "../scripts/tetronos-install-unattended"
+dst = "usr/sbin/tetronos-install-unattended"
+mode = "0755"
+
+[[files]]
+src = "files/tetronos-install-unattended.service"
+dst = "usr/lib/systemd/system/tetronos-install-unattended.service"
+mode = "0644"
 
 [[files]]
 src = "files/tetronos-install-tui.service"

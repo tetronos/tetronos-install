@@ -1,0 +1,17 @@
+[Unit]
+Description=TetronOS unattended install from a small boot ISO
+# Only when the boot ISO was made for it. Without this option the unit never runs, so enabling it in the live image is safe.
+ConditionKernelCommandLine=tetronos.unattended
+# The root filesystem came over HTTP, so the network worked already. It is needed again for the reports.
+Wants=network-online.target
+After=network-online.target multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/tetronos-install-unattended
+# The console is the serial port of the remote management: the steps are visible there also if the network fails.
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=graphical.target
