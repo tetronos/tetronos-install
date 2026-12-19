@@ -5,19 +5,20 @@
 # Options: --hostname H (tetronos-XXXX, random hex)  --password-file F  --autologin
 #          --password-hash-file F (crypt hash, instead of a password)  --ssh-keys-file F (authorized_keys of the user)
 #          --screen auto|NAME (a picture without a monitor, for a remote screen; NAME such as HDMI-A-1)
+#          --check (only the checks that come before the erase, nothing is written)  --disk-serial S (refuse any other disk)
 #          --invite-file F  --source DIR  --yes  --no-boot (skip grub, tests)
 #          --fetch-deps (prototype: apt install grub and fsck tools in the target, needs network)
 # Spec: spec/install.py. Prototype: POSIX sh, root only, no network.
 set -eu
 
-HOSTNAME_=''; USER_=''; PWFILE=''; HASHFILE=''; KEYFILE=''; AUTOLOGIN=''; SCREEN=''; INVITE=''; SRC=''; YES=''; NOBOOT=''; FETCH=''; IMG=''; SIZE=''; DISK=''
+HOSTNAME_=''; USER_=''; PWFILE=''; HASHFILE=''; KEYFILE=''; AUTOLOGIN=''; SCREEN=''; CHECK=''; SERIAL=''; INVITE=''; SRC=''; YES=''; NOBOOT=''; FETCH=''; IMG=''; SIZE=''; DISK=''
 MNT=/run/tetronos-install-mnt
 LOOP=
 
 die() { echo "tetronos-install: $*" >&2; exit 1; }
 say() { echo "== $(date +%H:%M:%S) $*"; }
 
-usage() { sed -n 2,9p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n 2,10p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -28,6 +29,8 @@ while [ $# -gt 0 ]; do
 	--ssh-keys-file) KEYFILE=${2:?}; shift 2 ;;
 	--autologin) AUTOLOGIN=1; shift ;;
 	--screen) SCREEN=${2:?}; shift 2 ;;
+	--check) CHECK=1; shift ;;
+	--disk-serial) SERIAL=${2:?}; shift 2 ;;
 	--invite-file) INVITE=${2:?}; shift 2 ;;
 	--source) SRC=${2:?}; shift 2 ;;
 	--target-image) IMG=${2:?}; shift 2 ;;
@@ -42,8 +45,8 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(id -u)" = 0 ] || die "must run as root"
-[ -n "$USER_" ] || die "--user is required"
-case "$USER_" in *[!a-z0-9_-]*|[!a-z_]*) die "bad user name: $USER_" ;; esac
+[ -n "$USER_" ] || [ -n "$CHECK" ] || die "--user is required"
+[ -n "$CHECK" ] || case "$USER_" in *[!a-z0-9_-]*|[!a-z_]*) die "bad user name: $USER_" ;; esac
 # Default: a name of its own per machine; the tetron mesh names peers after the hostname.
 [ -n "$HOSTNAME_" ] || HOSTNAME_=tetronos-$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')
 case "$HOSTNAME_" in *[!A-Za-z0-9.-]*|"") die "bad hostname" ;; esac
@@ -61,6 +64,53 @@ if [ -z "$SRC" ]; then
 	[ -d "$SRC/etc" ] || die "not a live system (no $SRC); use --source DIR"
 fi
 [ -d "$SRC/etc" ] || die "source $SRC has no /etc"
+
+# ---- 0. everything that can be checked before the disk is touched. Nothing is written here.
+ok() { echo "ok: $*"; }
+step_check() {
+	for p in sfdisk wipefs mkfs.vfat mkfs.ext4 rsync blkid; do command -v "$p" >/dev/null || die "$p is missing"; done
+	if [ -z "$FETCH" ] && [ -z "$NOBOOT" ]; then
+		for p in usr/sbin/grub-install usr/sbin/grub-mkconfig usr/lib/grub/i386-pc usr/lib/grub/x86_64-efi; do [ -e "$SRC/$p" ] || die "the system to install has no /$p"; done
+	fi
+	need=$(($(du -sxm "$SRC" | cut -f1) * 11 / 10 + 2048))
+	if [ -n "$DISK" ]; then
+		[ -b "$DISK" ] || die "$DISK is not a block device"
+		[ "$(lsblk -dno TYPE "$DISK")" != part ] || die "$DISK is a partition, a whole disk is needed"
+		have=$(blockdev --getsize64 "$DISK")
+		[ "$have" -ge 8589934592 ] || die "$DISK is smaller than 8 GiB"
+		[ $((have / 1048576)) -ge "$need" ] || die "$DISK is too small: the system needs $need MiB"
+		[ "$(cat "/sys/class/block/${DISK##*/}/ro")" = 0 ] || die "$DISK is write protected"
+		if [ -n "$SERIAL" ]; then
+			now=$(lsblk -dno SERIAL "$DISK" | sed 's/^ *//; s/ *$//')
+			[ "$now" = "$SERIAL" ] || die "$DISK is another disk now (serial number $now, not $SERIAL)"
+		fi
+		for part in $(lsblk -n -l -o PATH "$DISK"); do
+			for mp in $(findmnt -n -o TARGET -S "$part" 2>/dev/null); do
+				case "$mp" in /|/run/live*|/usr/lib/live/*|/lib/live/*) die "$DISK holds the live medium or the running system ($mp)" ;; esac
+			done
+		done
+		# Reading the start and the end finds a disk that is dying or lies about its size.
+		dd if="$DISK" of=/dev/null bs=1M count=16 iflag=direct status=none 2>/dev/null && dd if="$DISK" of=/dev/null bs=1M count=8 skip=$((have / 1048576 - 8)) iflag=direct status=none 2>/dev/null ||
+			die "$DISK can not be read, it may be broken"
+		ok "$DISK can be read and is big enough (the system needs $need MiB)"
+	fi
+	for s in /sys/class/power_supply/*; do
+		if [ "$(cat "$s/type" 2>/dev/null)" = Battery ] && [ "$(cat "$s/scope" 2>/dev/null)" != Device ] && [ "$(cat "$s/status" 2>/dev/null)" = Discharging ]; then
+			echo "warning: running on battery ($(cat "$s/capacity" 2>/dev/null) %). Connect the power supply"
+		fi
+	done
+	# A damaged install medium would show up only after the erase. The ISO has the checksum of the system on it.
+	med=${TETRONOS_MEDIUM:-/run/live/medium}; sum=$(sed -n 's|^\([0-9a-f]\{64\}\)  \./live/filesystem\.squashfs$|\1|p' "$med/sha256sum.txt" 2>/dev/null || true)
+	# TETRONOS_MEDIUM_READ=1: the front end has just done this.
+	if [ -z "${TETRONOS_MEDIUM_READ:-}" ] && [ "$SRC" = /run/live/rootfs/filesystem.squashfs ] && [ -n "$sum" ] && [ -f "$med/live/filesystem.squashfs" ]; then
+		echo "reading the whole install medium, this can take a minute"
+		[ "$(sha256sum "$med/live/filesystem.squashfs" | cut -d' ' -f1)" = "$sum" ] || die "the install medium is damaged (wrong checksum). Write it again, better to another stick"
+		ok "the install medium is complete"
+	fi
+	ok "nothing was written yet"
+}
+
+if [ -n "$CHECK" ]; then step_check; exit 0; fi
 
 # ---- password: read once, hashed, never in argv
 if [ -n "$HASHFILE" ]; then
@@ -85,6 +135,9 @@ if [ -z "$HASHFILE" ]; then
 	PWHASH=$(printf '%s' "$PW" | openssl passwd -6 -stdin) || die "openssl passwd failed"
 	PW=
 fi
+
+say "check"
+step_check
 
 cleanup() {
 	set +e

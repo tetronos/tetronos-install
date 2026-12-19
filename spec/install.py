@@ -103,6 +103,19 @@ class InstallBootloader(Requirement):
     stays), and keeps the plain text menu when the medium has no theme."""
 
 
+class InstallCheckBeforeErase(Requirement):
+    """USER 2026-12-19: the erase is gated by a verify step. step_check runs
+    before anything is written, for the screen, the command line and the
+    unattended install: all tools are there, the disk is a whole disk, big
+    enough for this system, writable, readable at its start and end, not the
+    live medium, and with --disk-serial still the same disk. The install
+    medium is read completely and compared with sha256sum.txt of the ISO, so
+    that a damaged stick is found while the old system is still there. On
+    battery there is a warning. --check runs only this. The Confirm screen
+    shows what is on the disk (partitions, Windows, BitLocker, labels) and
+    takes the name of the disk only after all checks have passed."""
+
+
 class InstallKeepsNetworks(Requirement):
     """The NetworkManager connections of the running live system (Wi-Fi with its
     password) are copied to the installed system, 0600 root. Not with

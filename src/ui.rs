@@ -1,5 +1,5 @@
 // Rendering. 16 colors only, keyboard only.
-use crate::app::{App, FIELDS, Screen, human};
+use crate::app::{App, FIELDS, Screen, human, Check};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout},
@@ -19,7 +19,7 @@ pub fn draw(f: &mut Frame, a: &App) {
         Screen::Disk => "1/5 Disk",
         Screen::User => "2/5 You",
         Screen::Options => "3/5 Options",
-        Screen::Confirm => "4/5 Confirm",
+        Screen::Confirm => "4/5 Check and confirm",
         Screen::Install => "5/5 Installing",
         Screen::Done => "Done",
     };
@@ -40,6 +40,8 @@ pub fn draw(f: &mut Frame, a: &App) {
                     format!(" {} {:>8}  {:<5} {} ", d.path, human(d.size), d.bus, d.model),
                     sel(i == a.disk_sel),
                 )));
+                let on = if d.content.is_empty() { "empty".into() } else { format!("{} partition{}: {}", d.content.len(), if d.content.len() == 1 { "" } else { "s" }, summary(&d.content)) };
+                lines.push(Line::from(Span::styled(format!("     {on}"), Style::default().fg(Color::DarkGray))));
             }
         }
         Screen::User => {
@@ -65,20 +67,39 @@ pub fn draw(f: &mut Frame, a: &App) {
             ]));
         }
         Screen::Confirm => {
-            let target = match &a.image {
-                Some((f, s)) => format!("image {f} ({s})"),
-                None => a.disks[a.disk_sel].path.clone(),
-            };
-            lines.push(Line::from(format!("Target     {target}  (everything on it is erased)")));
+            let bad = Style::default().fg(Color::Red).add_modifier(Modifier::BOLD);
+            match &a.image {
+                Some((f, s)) => lines.push(Line::from(format!("Target     image {f} ({s})"))),
+                None => {
+                    let d = &a.disks[a.disk_sel];
+                    lines.push(Line::from(Span::styled(format!("ALL OF THIS IS ERASED: {}  {}  {}  {}", d.path, human(d.size), d.bus, d.model), bad)));
+                    let shown = d.content.iter().take(8).cloned().chain((d.content.len() > 8).then(|| format!("          and {} more", d.content.len() - 8)));
+                    lines.extend(shown.map(Line::from));
+                    if d.content.is_empty() {
+                        lines.push(Line::from("          nothing, the disk is empty"));
+                    }
+                    lines.push(Line::from(""));
+                }
+            }
             lines.push(Line::from(format!("User       {}", a.fields[0])));
             lines.push(Line::from(format!("Hostname   {}", a.fields[3])));
             lines.push(Line::from(format!("Autologin  {}", if a.autologin { "on" } else { "off" })));
             lines.push(Line::from(format!("Invite     {}", if a.invite.is_empty() { "none" } else { &a.invite })));
             lines.push(Line::from(""));
-            lines.push(Line::from(vec![
-                Span::raw(format!("Type {} to erase and install: ", a.confirm_word())),
-                Span::styled(format!(" {}_ ", a.confirm), sel(true)),
-            ]));
+            lines.push(Line::from("Checks"));
+            for l in &a.check_log {
+                let style = if l.starts_with("warning:") { Style::default().fg(Color::Yellow) } else if l.starts_with("tetronos-install:") { bad } else { Style::default() };
+                lines.push(Line::from(Span::styled(format!("  {}", l.trim_start_matches("tetronos-install: ")), style)));
+            }
+            lines.push(Line::from(""));
+            match a.check {
+                Check::Running => lines.push(Line::from("Checking, nothing is written ...")),
+                Check::Failed => lines.push(Line::from(Span::styled("This can not be installed. Nothing was changed on the disk.", bad))),
+                Check::Passed => lines.push(Line::from(vec![
+                    Span::raw(format!("Type {} to ERASE the disk and install: ", a.confirm_word())),
+                    Span::styled(format!(" {}_ ", a.confirm), sel(true)),
+                ])),
+            }
         }
         Screen::Install => {
             for s in &a.steps {
@@ -117,7 +138,8 @@ pub fn draw(f: &mut Frame, a: &App) {
         Screen::Disk => "Up/Down select  Enter next  Esc quit",
         Screen::User => "Tab/Up/Down field  Enter next  Esc back",
         Screen::Options => "Tab switch  Space toggle  Enter next  Esc back",
-        Screen::Confirm => "Enter install  Esc back",
+        Screen::Confirm if a.check == Check::Passed => "Enter erase and install  Esc back",
+        Screen::Confirm => "Esc back",
         Screen::Install => "Installing, please wait",
         Screen::Done if a.status == Some(0) => "r restart  q back to the live system",
         Screen::Done => "t try again  q back to the live system",
@@ -125,4 +147,11 @@ pub fn draw(f: &mut Frame, a: &App) {
     let err = Span::styled(a.error.clone(), Style::default().fg(Color::Red));
     f.render_widget(Paragraph::new(vec![Line::from(err), Line::from(keys)]), foot);
     
+}
+
+/// The systems on a disk in a few words. The details are on the Confirm screen.
+fn summary(content: &[String]) -> String {
+    let has = |w: &str| content.iter().any(|c| c.contains(w));
+    let names: Vec<&str> = [("Windows", "Windows"), ("Linux", "Linux"), ("LUKS", "encrypted")].iter().filter(|(w, _)| has(w)).map(|(_, n)| *n).collect();
+    if names.is_empty() { "data".into() } else { names.join(", ") }
 }

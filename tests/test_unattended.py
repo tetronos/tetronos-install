@@ -96,7 +96,7 @@ class Engine(unittest.TestCase):
             os.mkdir(f"{d}/etc")
             for text, say in [("secret", "not a password hash"), ("$6$a$b;x", "not a password hash"), ("$6$a$b./", "not a block device")]:
                 pathlib.Path(f"{d}/h").write_text(text + "\n")
-                r = subprocess.run(["unshare", "-r", "sh", e, "--yes", "--user", "t", "--password-hash-file", f"{d}/h", "--source", d, "/no/disk"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                r = subprocess.run(["unshare", "-r", "sh", e, "--yes", "--user", "t", "--password-hash-file", f"{d}/h", "--no-boot", "--source", d, "/no/disk"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertIn(say, r.stderr); self.assertNotEqual(r.returncode, 0)
 
 if __name__ == "__main__": unittest.main()

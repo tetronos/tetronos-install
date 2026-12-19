@@ -30,18 +30,14 @@ Replace `sdX` with the name of the stick. `dd` erases it without asking, so look
 3. **Disk**: Up and Down, then Enter. The stick itself is never in the list.
 4. **You**: user name, password twice, and the name of the computer. Enter goes to the next field. The keyboard layout is US English here and on the new system.
 5. **Options**: autologin, and the path of a file with a tetron invite. Both can stay as they are.
-6. **Confirm**: type the name of the disk, for example `nvme0n1`. Nothing was written until here, Esc goes back.
+6. **Check and confirm**: it shows what is on the disk now, for example Windows, and checks the disk and the whole install medium. That can take a minute. Only when everything is right you can type the name of the disk, for example `nvme0n1`, and Enter erases it. Nothing was written until here, Esc goes back.
 7. It takes about a minute on an SSD. Press `r`, and take the stick out when the screen goes dark.
 
 If something fails, `t` tries again with your answers, and all messages are in `/run/tetronos-install.log`.
 
 ### Try it first, and take the Wi-Fi along
 
-Start the live system instead (first entry of the menu). Log in with `tetronos` / `tetronos`, connect to your Wi-Fi with `nmtui`, and look around. Then start the same installer in a terminal:
-
-```sh
-sudo tetronos-install-tui
-```
+Start the live system instead (first entry of the menu). Log in with `tetronos` / `tetronos`, connect to your Wi-Fi with `nmtui`, and look around. Then open **Install TetronOS**, the icon on the desktop, or Ctrl+Space, Space and type its name. In a terminal it is `sudo tetronos-install-tui`.
 
 The Wi-Fi networks of the live system, with their passwords, are then on the new system as well. With "Install TetronOS" from the boot menu there are none, so set up the Wi-Fi after the first login with `nmtui`.
 
@@ -95,6 +91,7 @@ It shows which disk will be erased and waits for `yes`. The machine is switched 
 |---|---|
 | The computer does not start from the stick | Secure Boot off; choose the stick in the start menu of the computer; write the stick again |
 | "No usable disk found" | The disk is smaller than 8 GB, or the BIOS hides it: set the storage mode from RAID or Intel RST to AHCI. Windows on that disk may not start after that change |
+| "The install medium is damaged" | Write the ISO again, better to another stick, and check the download first (section 2). Your disk was not changed |
 | The installer comes again after the restart | The computer started from the stick. Take it out and restart |
 | The new system does not start | Choose the disk in the start menu of the computer |
 | The password is not accepted | It was typed with the US layout |
